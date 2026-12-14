@@ -19,67 +19,89 @@
 // Application data and state
 // ---------------------------------------------------------------------------
 
-/** Reusable task templates shown in the task editor. */
+/**
+ * Reusable task templates in the editor, from recurring conservation work.
+ * One-off events (training, parties, one-time builds, special trips) are not listed.
+ * Difficulty is one of Easy, Moderate or Strenuous. Equipment names match the chips.
+ */
 const taskPresets = [
     {
         title: 'Scrub removal',
-        desc: 'Manage vegetation by cutting out small trees and scrub to provide varied age structure and open glades.',
+        desc: 'Join the team to manage the vegetation. We\'ll cut out scrub and small trees, opening glades and creating a varied age structure so wildflowers and wildlife have more room to thrive.',
         diff: 'Moderate',
         equip: ['Sturdy boots', 'Waterproofs', 'Packed lunch']
     },
     {
-        title: 'Path work',
-        desc: 'Repairing and surfacing paths to improve presentation and safety for visitors.',
+        title: 'Bracken bash',
+        desc: 'Help us clear areas of bracken so wildflowers and insects have more room. We\'ll bruise the stems to weaken the rhizomes and ease its hold on the meadow.',
         diff: 'Moderate',
-        equip: ['Sturdy boots', 'Waterproofs']
+        equip: ['Sturdy boots', 'Waterproofs', 'Packed lunch']
     },
     {
-        title: 'Bracken bash',
-        desc: 'Clear areas of bracken to increase the diversity of wildflowers and micro habitats available for insects.',
+        title: 'Invasive plants',
+        desc: 'Join the team off the beaten track to knock back invasive plants, including Himalayan balsam, Japanese knotweed and cherry laurel, before they take over from native wildflowers and wildlife.',
+        diff: 'Moderate',
+        equip: ['Sturdy boots', 'Wellies', 'Waterproofs', 'Packed lunch']
+    },
+    {
+        title: 'Path work',
+        desc: 'Help the team keep a great experience for visitors by caring for the paths. We\'ll repair and surface them so everyone can enjoy the walk in safety.',
+        diff: 'Moderate',
+        equip: ['Sturdy boots', 'Waterproofs', 'Packed lunch']
+    },
+    {
+        title: 'Hay making',
+        desc: 'A relaxed day making hay. Join the team as we cut the meadows and rake and spread green hay to benefit wildlife. Ever fancied having a go with a scythe?',
         diff: 'Moderate',
         equip: ['Sturdy boots', 'Waterproofs', 'Packed lunch']
     },
     {
         title: 'Hedge laying',
-        desc: 'Traditional hedge laying to improve field boundaries and habitats.',
-        diff: 'Strenuous',
+        desc: 'Come and learn this very satisfying rural skill, or simply hone it with a bit of practice. Join us to lay a hedge. No previous experience needed, and all tools and tuition are provided.',
+        diff: 'Moderate',
         equip: ['Sturdy boots', 'Waterproofs', 'Packed lunch']
     },
     {
-        title: 'Orchard Pruning',
-        desc: 'Winter/Summer pruning of fruit trees to help the orchard flourish.',
-        diff: 'Easy',
-        equip: ['Wellies', 'Waterproofs']
-    },
-    {
-        title: 'Beach clean',
-        desc: 'Cleaning up waste off beaches to protect the marine environment. All waste recycled where possible.',
-        diff: 'Strenuous',
-        equip: ['Sturdy boots', 'Waterproofs', 'Packed lunch']
+        title: 'Orchard pruning',
+        desc: 'Join the team for a lovely day of pottering in the orchard. We\'ll prune the fruit trees, fine tune your skills and help the orchard flourish for visitors and wildlife.',
+        diff: 'Moderate',
+        equip: ['Sturdy boots', 'Wellies', 'Waterproofs', 'Packed lunch']
     },
     {
         title: 'Tree planting',
-        desc: 'Planting new native trees to create woodland pasture and improve site for wildlife.',
+        desc: 'Help us plant trees and create woodland pasture, improving the site for wildlife. Join the team for a satisfying day getting young trees in the ground.',
+        diff: 'Moderate',
+        equip: ['Sturdy boots', 'Waterproofs', 'Packed lunch']
+    },
+    {
+        title: 'Tree care',
+        desc: 'Join us to look after the young trees and give them the best start. We\'ll tend recent plantings so the woodland can thrive for wildlife and visitors.',
+        diff: 'Moderate',
+        equip: ['Sturdy boots', 'Waterproofs', 'Packed lunch']
+    },
+    {
+        title: 'Woodland thinning',
+        desc: 'Help us make a richer woodland for wildlife. We\'ll thin the trees and leave felled and standing deadwood, creating more homes for insects, birds and fungi.',
         diff: 'Moderate',
         equip: ['Sturdy boots', 'Waterproofs', 'Packed lunch']
     },
     {
         title: 'Pond clearance',
-        desc: 'Clear vegetation from around ponds to improve the site for wildlife.',
+        desc: 'Help the team clear vegetation from around the pond, so it stays a better home for wildlife and a pleasure for visitors.',
         diff: 'Moderate',
-        equip: ['Wellies', 'Waterproofs', 'Packed lunch']
-    },
-    {
-        title: 'Wildlife Survey',
-        desc: 'Surveying wildlife and recording species across the site.',
-        diff: 'Easy',
         equip: ['Sturdy boots', 'Waterproofs', 'Packed lunch']
     },
     {
-        title: 'Hay making',
-        desc: 'Cutting hay meadows and spreading green hay.',
-        diff: 'Moderate',
-        equip: ['Scythe', 'Sturdy boots', 'Waterproofs', 'Packed lunch']
+        title: 'Beach clean',
+        desc: 'If you like a physical challenge, join the team cleaning waste off the beaches to protect the marine environment. All waste collected will be recycled where possible.',
+        diff: 'Strenuous',
+        equip: ['Sturdy boots', 'Waterproofs', 'Packed lunch']
+    },
+    {
+        title: 'Wildlife survey',
+        desc: 'Join the team to see what wildlife has moved in. We\'ll survey the ponds, meadows and hedgerows and record what we find, helping us look after these habitats.',
+        diff: 'Easy',
+        equip: ['Sturdy boots', 'Waterproofs', 'Packed lunch']
     }
 ];
 
