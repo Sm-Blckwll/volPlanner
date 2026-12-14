@@ -6,6 +6,8 @@
 /* Page actions: Load, Save and PDF above the calendar. ------------------------------ */
 .page-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
 .page-actions .button { white-space: nowrap; }
+/* Quiet "Saved" line on its own row, so Load / Save / PDF stay where they are. */
+.save-status { flex: 1 0 100%; margin: 0; color: var(--text-muted); font-size: var(--text-xs); line-height: 1.2; text-align: right; }
 
 /* Task editor: a single column of steps. ---------------------------------------- */
 .task-modal { width: min(100%, 600px); }
