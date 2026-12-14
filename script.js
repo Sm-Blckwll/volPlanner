@@ -1045,9 +1045,58 @@ function flushPendingSaves() {
 // JSON import and export
 // ---------------------------------------------------------------------------
 
-/** Download all tasks as a portable JSON file. */
+/**
+ * A task the open form would save, or null when the draft is not ready to export
+ * (it still needs a date, a title and a location). Preset text counts once it is in the form.
+ */
+function draftTaskForExport() {
+    if (taskModal().hidden) return null;
+
+    const dateString = document.getElementById('task-date').value;
+    const title = document.getElementById('task-title').value.trim();
+    const location = document.getElementById('task-location').value.trim();
+    if (!parseLocalDate(dateString) || !title || !location) return null;
+
+    let id = document.getElementById('task-id').value;
+    if (!id) {
+        id = createTaskId();
+        document.getElementById('task-id').value = id;
+        scheduleDraftSave();
+    }
+
+    const parking = parkingToSave();
+    const meeting = meetingToSave();
+    return {
+        id,
+        title,
+        start: dateString,
+        allDay: true,
+        extendedProps: {
+            location,
+            description: document.getElementById('task-desc').value.trim(),
+            equipment: getSelectedEquipment(),
+            difficulty: document.getElementById('task-diff-value').value || 'Moderate',
+            ...(parking ? { parking } : {}),
+            ...(meeting ? { meeting } : {})
+        }
+    };
+}
+
+/** Calendar tasks, with a finished open draft laid over the task it edits or added as a new one. */
+function tasksForExport() {
+    const tasks = serialiseTasks();
+    const drafted = draftTaskForExport();
+    if (!drafted) return tasks;
+
+    const index = tasks.findIndex((task) => task.id === drafted.id);
+    if (index >= 0) tasks[index] = drafted;
+    else tasks.push(drafted);
+    return tasks;
+}
+
+/** Download the latest plan, including a finished open draft, as a portable JSON file. */
 function saveJSON() {
-    const events = serialiseTasks();
+    const events = tasksForExport();
 
     if (events.length === 0) {
         showDialog('Empty Calendar', 'There are no tasks to save.', 'alert');
@@ -1086,10 +1135,16 @@ function loadJSON(event) {
                 `Found ${importedEvents.length} task${importedEvents.length === 1 ? '' : 's'}. Clear existing tasks before importing?`,
                 'confirm',
                 () => {
+                    // Drop any open draft first, so a reload cannot bring it back over the file.
+                    closeModal();
                     calendar.removeAllEvents();
                     importedEvents.forEach((task) => calendar.addEvent(task));
                     updateBottomList();
                     document.getElementById('json-upload').value = '';
+                    // Write now. A debounced save could still be the previous plan if the page reloads first.
+                    window.clearTimeout(taskSaveTimer);
+                    taskSaveTimer = null;
+                    writeStoredTasks();
                 }
             );
         } catch (error) {
