@@ -4,7 +4,7 @@
  * Responsibilities:
  *   1. Initialise theme, task presets and the FullCalendar instance.
  *   2. Create, edit, delete and display tasks.
- *   3. Import/export the task list as JSON.
+ *   3. Import/export the task list as JSON, and keep the plan plus any open draft in this browser.
  *   4. Export the schedule as a PDF.
  *
  * Third-party libraries (FullCalendar, jsPDF, AutoTable, Lucide, and Leaflet with MapLibre GL
@@ -105,6 +105,16 @@ let calendar;
 let confirmCallback = null;
 let customLocation = false;
 
+/** localStorage. The theme stays on `theme`; the basemap choice stays in sessionStorage. */
+const TASKS_STORAGE_KEY = 'planner-tasks';
+const DRAFT_STORAGE_KEY = 'planner-task-draft';
+const SAVE_DELAY_MS = 300;
+
+let calendarReady = false;
+let lastWrittenTasks = null;
+let taskSaveTimer = null;
+let draftTimer = null;
+
 // Initialise only after all of the page's elements have been parsed.
 document.addEventListener('DOMContentLoaded', initialiseApp);
 
@@ -117,13 +127,22 @@ function initialiseApp() {
     bindUIEvents();
     bindDialogEvents();
     bindDirectoryEvents();
-    resetForm();
+    // Keep a stored draft: resetForm would otherwise drop it before restore.
+    resetForm({ clearDraft: false });
+    restoreTaskDraft();
     updateBottomList();
+    showStoredStatus();
     lucide.createIcons();
 
     // Keep FullCalendar's dimensions correct after a window resize.
     window.addEventListener('resize', () => {
         if (calendar) calendar.updateSize();
+    });
+
+    // Write anything still waiting on the debounce timer before the page goes away.
+    window.addEventListener('pagehide', flushPendingSaves);
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') flushPendingSaves();
     });
 
     // Escape closes, and Tab stays inside, the topmost open modal.
@@ -390,6 +409,9 @@ function bindUIEvents() {
         event.preventDefault();
         saveTask();
     });
+    // Text fields. Chip, preset and map changes call scheduleDraftSave themselves.
+    document.getElementById('task-form').addEventListener('input', scheduleDraftSave);
+    document.getElementById('task-form').addEventListener('change', scheduleDraftSave);
 
     document.querySelectorAll('[data-action="close-modal"]').forEach((button) => {
         button.addEventListener('click', closeModal);
@@ -407,7 +429,10 @@ function bindUIEvents() {
         if (chip) toggleEquipment(chip);
     });
     document.querySelectorAll('.segment').forEach((segment) => {
-        segment.addEventListener('click', () => setDifficulty(segment.dataset.diff));
+        segment.addEventListener('click', () => {
+            setDifficulty(segment.dataset.diff);
+            scheduleDraftSave();
+        });
     });
 
     // Typing clears an inline error; the title also keeps the preset highlight in sync.
@@ -501,6 +526,7 @@ function initCalendar() {
         views: { dayGridWeek: { dayMaxEvents: 3 } },
         firstDay: 1,
         selectable: true,
+        events: loadStoredTasks(),
 
         // Drag a task to another day to reschedule it (long-press on touch screens).
         editable: true,
@@ -541,6 +567,11 @@ function initCalendar() {
             });
         },
 
+        // Add, edit, delete and drag all come through here. Initial load does not: calendarReady is still false.
+        eventAdd: scheduleTaskSave,
+        eventChange: scheduleTaskSave,
+        eventRemove: scheduleTaskSave,
+
         datesSet: animateCalendarView,
 
         eventClassNames(argument) {
@@ -563,6 +594,8 @@ function initCalendar() {
     });
 
     calendar.render();
+    lastWrittenTasks = JSON.stringify(serialiseTasks());
+    calendarReady = true;
 }
 
 // ---------------------------------------------------------------------------
@@ -699,12 +732,24 @@ function bindDirectoryEvents() {
 }
 
 // ---------------------------------------------------------------------------
-// JSON import and export
+// Browser persistence
 // ---------------------------------------------------------------------------
+//
+// The Load and Save buttons import and download a portable JSON file. They are not the
+// autosave path: downloading on every change would get in the way. A debounced copy in
+// localStorage brings the plan, and any task form left open, back after a reload.
 
-/** Download all tasks as a portable JSON file. */
-function saveJSON() {
-    const events = calendar.getEvents().map((event) => {
+function storageGet(key) {
+    try {
+        return localStorage.getItem(key);
+    } catch (error) {
+        return null;
+    }
+}
+
+/** The task list in the same shape as the downloaded JSON file. */
+function serialiseTasks() {
+    return calendar.getEvents().map((event) => {
         // `parking` and `meeting` are optional: only tasks with a non-default point carry them.
         const parking = cleanParking(event.extendedProps.parking);
         const meeting = cleanMeeting(event.extendedProps.meeting);
@@ -723,6 +768,264 @@ function saveJSON() {
             }
         };
     });
+}
+
+/** Tasks stored in this browser, skipping any entry this version cannot read. */
+function loadStoredTasks() {
+    const raw = storageGet(TASKS_STORAGE_KEY);
+    if (!raw) return [];
+
+    let parsed;
+    try {
+        parsed = JSON.parse(raw);
+    } catch (error) {
+        return [];
+    }
+    if (!Array.isArray(parsed)) return [];
+
+    const tasks = [];
+    const seen = new Set();
+    parsed.forEach((event) => {
+        try {
+            const task = normaliseImportedEvent(event, tasks.length);
+            if (seen.has(task.id)) return;
+            seen.add(task.id);
+            tasks.push(task);
+        } catch (error) {
+            // Drop a task this version cannot read. The next save rewrites the stored list.
+        }
+    });
+    return tasks;
+}
+
+function scheduleTaskSave() {
+    if (!calendarReady) return;
+    window.clearTimeout(taskSaveTimer);
+    taskSaveTimer = window.setTimeout(() => {
+        taskSaveTimer = null;
+        writeStoredTasks();
+    }, SAVE_DELAY_MS);
+}
+
+function writeStoredTasks() {
+    if (!calendar) return;
+    const json = JSON.stringify(serialiseTasks());
+    if (json === lastWrittenTasks) return;
+    try {
+        localStorage.setItem(TASKS_STORAGE_KEY, json);
+        lastWrittenTasks = json;
+        setSaveStatus('Saved');
+    } catch (error) {
+        setSaveStatus('Not saved');
+    }
+}
+
+/** Show or clear the quiet status line. Repeated "Saved" does not announce again. */
+function setSaveStatus(message) {
+    const status = document.getElementById('save-status');
+    if (!status) return;
+    if (!message) {
+        status.hidden = true;
+        status.textContent = '';
+        return;
+    }
+    if (!status.hidden && status.textContent === message) return;
+    status.textContent = message;
+    status.hidden = false;
+}
+
+/** On load, confirm a plan or open draft that is already stored without writing it again. */
+function showStoredStatus() {
+    const hasTasks = calendar && calendar.getEvents().length > 0;
+    if (hasTasks || storageGet(DRAFT_STORAGE_KEY) !== null) setSaveStatus('Saved');
+}
+
+function noteDraftCleared() {
+    const status = document.getElementById('save-status');
+    if (!status || status.hidden || status.textContent !== 'Saved') return;
+    if (calendar && calendar.getEvents().length > 0) return;
+    if (storageGet(DRAFT_STORAGE_KEY) !== null) return;
+    setSaveStatus('');
+}
+
+function scheduleDraftSave() {
+    if (taskModal().hidden) return;
+    window.clearTimeout(draftTimer);
+    draftTimer = window.setTimeout(() => {
+        draftTimer = null;
+        writeTaskDraft();
+    }, SAVE_DELAY_MS);
+}
+
+function clearTaskDraft() {
+    window.clearTimeout(draftTimer);
+    draftTimer = null;
+    try {
+        localStorage.removeItem(DRAFT_STORAGE_KEY);
+    } catch (error) {
+        // The form itself is already being cleared or closed.
+    }
+    noteDraftCleared();
+}
+
+/** A lat/lon chosen on the map, or null when it is missing or out of range. */
+function cleanDraftPoint(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const lat = Number(raw.lat);
+    const lon = Number(raw.lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+    if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
+    return { lat, lon };
+}
+
+function draftText(value) {
+    return typeof value === 'string' ? value : '';
+}
+
+function collectTaskDraft() {
+    return {
+        id: document.getElementById('task-id').value,
+        date: document.getElementById('task-date').value,
+        title: document.getElementById('task-title').value,
+        description: document.getElementById('task-desc').value,
+        location: document.getElementById('task-location').value,
+        customLocation,
+        equipmentSelected: Array.from(document.querySelectorAll('#equipment-chips .chip[data-selected="true"]')).map((chip) => chip.dataset.value),
+        equipmentCustom: document.getElementById('task-equip-custom').value,
+        difficulty: document.getElementById('task-diff-value').value || 'Moderate',
+        parking: parkingDraft ? { lat: parkingDraft.lat, lon: parkingDraft.lon } : null,
+        meeting: meetingDraft ? { lat: meetingDraft.lat, lon: meetingDraft.lon } : null,
+        parkingName,
+        meetingName,
+        placeMode
+    };
+}
+
+function draftHasContent(draft) {
+    const text = (value) => draftText(value).trim();
+    return Boolean(
+        text(draft.id) ||
+        text(draft.date) ||
+        text(draft.title) ||
+        text(draft.description) ||
+        text(draft.location) ||
+        draft.customLocation ||
+        text(draft.equipmentCustom) ||
+        (Array.isArray(draft.equipmentSelected) && draft.equipmentSelected.some((item) => text(item))) ||
+        (draft.difficulty && draft.difficulty !== 'Moderate') ||
+        draft.parking ||
+        draft.meeting ||
+        text(draft.parkingName) ||
+        text(draft.meetingName)
+    );
+}
+
+function writeTaskDraft() {
+    if (taskModal().hidden) return;
+    const draft = collectTaskDraft();
+    try {
+        if (!draftHasContent(draft)) {
+            localStorage.removeItem(DRAFT_STORAGE_KEY);
+            noteDraftCleared();
+            return;
+        }
+        localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
+        setSaveStatus('Saved');
+    } catch (error) {
+        setSaveStatus('Not saved');
+    }
+}
+
+/** Put a stored draft back into the editor and open it. An empty or broken draft is dropped. */
+function restoreTaskDraft() {
+    const raw = storageGet(DRAFT_STORAGE_KEY);
+    if (!raw) return;
+
+    let draft;
+    try {
+        draft = JSON.parse(raw);
+    } catch (error) {
+        clearTaskDraft();
+        return;
+    }
+    if (!draft || typeof draft !== 'object' || Array.isArray(draft) || !draftHasContent(draft)) {
+        clearTaskDraft();
+        return;
+    }
+
+    openModal();
+    applyTaskDraft(draft);
+    scheduleDraftSave();
+}
+
+function applyEquipmentDraft(selected, custom) {
+    const chips = Array.from(document.querySelectorAll('#equipment-chips .chip'));
+    chips.forEach((chip) => setChipSelected(chip, false));
+
+    const extras = [];
+    (Array.isArray(selected) ? selected : []).forEach((item) => {
+        const value = draftText(item).trim();
+        if (!value) return;
+        const chip = chips.find((candidate) => candidate.dataset.value === value);
+        if (chip) setChipSelected(chip, true);
+        else extras.push(value);
+    });
+
+    const customText = draftText(custom).trim();
+    document.getElementById('task-equip-custom').value = [...extras, customText].filter(Boolean).join(', ');
+}
+
+function applyTaskDraft(draft) {
+    const id = draftText(draft.id);
+    const existing = id && calendar.getEventById(id);
+    document.getElementById('task-id').value = existing ? id : '';
+    setEditorMode(Boolean(existing));
+
+    const date = draftText(draft.date);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(date)) showSelectedDate(date);
+
+    document.getElementById('task-title').value = draftText(draft.title);
+    document.getElementById('task-desc').value = draftText(draft.description);
+
+    const location = draftText(draft.location);
+    document.getElementById('task-location').value = location;
+    const trimmed = location.trim();
+    if (LOCATIONS.includes(trimmed)) customLocation = false;
+    else if (trimmed) customLocation = true;
+    else customLocation = Boolean(draft.customLocation);
+
+    applyEquipmentDraft(draft.equipmentSelected, draft.equipmentCustom);
+    setDifficulty(['Easy', 'Moderate', 'Strenuous'].includes(draft.difficulty) ? draft.difficulty : 'Moderate');
+
+    parkingDraft = cleanDraftPoint(draft.parking);
+    meetingDraft = cleanDraftPoint(draft.meeting);
+    parkingName = draftText(draft.parkingName).slice(0, 60);
+    meetingName = draftText(draft.meetingName).slice(0, 60);
+    placeMode = draft.placeMode === 'parking' || draft.placeMode === 'meeting' ? draft.placeMode : null;
+
+    setFieldError('title', false);
+    setFieldError('location', false);
+    syncLocationUI();
+    syncPresetState();
+}
+
+/** Write a waiting task list or open draft immediately (reload, tab switch, close). */
+function flushPendingSaves() {
+    window.clearTimeout(taskSaveTimer);
+    window.clearTimeout(draftTimer);
+    taskSaveTimer = null;
+    draftTimer = null;
+    if (calendarReady) writeStoredTasks();
+    if (!taskModal().hidden) writeTaskDraft();
+}
+
+// ---------------------------------------------------------------------------
+// JSON import and export
+// ---------------------------------------------------------------------------
+
+/** Download all tasks as a portable JSON file. */
+function saveJSON() {
+    const events = serialiseTasks();
 
     if (events.length === 0) {
         showDialog('Empty Calendar', 'There are no tasks to save.', 'alert');
@@ -795,9 +1098,10 @@ function openModal() {
     showModal(taskModal(), document.getElementById('task-title'));
 }
 
-/** Hide the task editor modal. */
+/** Hide the task editor and drop its draft so a cancelled or saved form does not return. */
 function closeModal() {
     hideModal(taskModal());
+    clearTaskDraft();
 }
 
 /** Show or clear an inline validation message ('title' or 'location'). */
@@ -840,6 +1144,7 @@ function setLocation(location) {
     if (!unchanged) resetPlaces();
     setFieldError('location', false);
     syncLocationUI();
+    scheduleDraftSave();
 }
 
 /** Switch to a custom location and focus its text field. */
@@ -851,11 +1156,13 @@ function chooseOtherLocation() {
     setFieldError('location', false);
     syncLocationUI();
     input.focus();
+    scheduleDraftSave();
 }
 
 /** Toggle an equipment chip. */
 function toggleEquipment(chip) {
     setChipSelected(chip, chip.dataset.selected !== 'true');
+    scheduleDraftSave();
 }
 
 /** Return selected preset equipment plus any free-text equipment. */
@@ -918,6 +1225,7 @@ function loadPreset(index) {
     syncPresetState();
     document.getElementById('presets-details').open = false;
     document.getElementById('task-title').focus();
+    scheduleDraftSave();
 }
 
 /** Put the editor in "add" or "edit" mode. */
@@ -940,8 +1248,8 @@ function updateDateDisplay() {
         : '';
 }
 
-/** Clear all fields and return the editor to its new-task state. */
-function resetForm() {
+/** Clear all fields and return the editor to its new-task state. Pass clearDraft: false while restoring on load. */
+function resetForm({ clearDraft = true } = {}) {
     document.getElementById('task-id').value = '';
     document.getElementById('task-date').value = '';
     document.getElementById('task-location').value = '';
@@ -959,6 +1267,7 @@ function resetForm() {
     syncPresetState();
     setEditorMode(false);
     document.getElementById('presets-details').open = false;
+    if (clearDraft) clearTaskDraft();
 }
 
 /** Open a blank task form for the date selected in the calendar. */
@@ -971,6 +1280,7 @@ function openFormForDate(dateString) {
     resetForm();
     showSelectedDate(dateString);
     openModal();
+    scheduleDraftSave();
 }
 
 /** Load a calendar event into the editor for modification or deletion. */
@@ -999,6 +1309,7 @@ function openFormForEvent(event) {
     syncLocationUI();
     syncPresetState();
     openModal();
+    scheduleDraftSave();
 }
 
 /** Open the editor for a task's ID selected from the directory. */
@@ -1345,6 +1656,7 @@ function setPlacePoint(kind, latlng) {
         meetingDraft = point;
     }
     updatePlacesUI({ recenter: false });
+    scheduleDraftSave();
 }
 
 /** Bring the "Park at" and "Meet at" lines, the panel and the map in step with the current location and points. */
@@ -1436,6 +1748,7 @@ function bindMeetingEvents() {
             meetingName = '';
         }
         updatePlacesUI();
+        scheduleDraftSave();
         if (activeSite()) document.getElementById(mode === 'parking' ? 'parking-change' : 'meeting-change').focus();
     });
     // Naming the spot keeps the pin where it is (starting from the default if it has not moved).
